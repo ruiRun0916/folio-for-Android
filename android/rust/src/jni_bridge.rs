@@ -196,8 +196,6 @@ pub extern "system" fn Java_io_github_ruirun0916_folio_NativeCore_nativeInit<'lo
     asset_manager: JObject<'local>,
     files_dir: JString<'local>,
     cache_dir: JString<'local>,
-    app_version: JString<'local>,
-    device_abi: JString<'local>,
     is_low_ram: jboolean,
 ) -> jboolean {
     if ENGINE.get().is_some() {
@@ -210,8 +208,8 @@ pub extern "system" fn Java_io_github_ruirun0916_folio_NativeCore_nativeInit<'lo
         }
         let files_path = PathBuf::from(jstring_to_string(&mut env, &files_dir)?);
         let cache_path = PathBuf::from(jstring_to_string(&mut env, &cache_dir)?);
-        let version = jstring_to_opt_string(&mut env, &app_version)?;
-        let abi = jstring_to_opt_string(&mut env, &device_abi)?;
+        let version = String::new();
+        let abi = String::new();
 
         let global_ref = env
             .new_global_ref(&asset_manager)
@@ -259,7 +257,6 @@ pub extern "system" fn Java_io_github_ruirun0916_folio_NativeCore_nativeInit<'lo
 pub extern "system" fn Java_io_github_ruirun0916_folio_NativeCore_nativeHandleRequest<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
-    asset_manager: JObject<'local>,
     method: JString<'local>,
     url: JString<'local>,
 ) -> jobjectArray {
@@ -270,18 +267,7 @@ pub extern "system" fn Java_io_github_ruirun0916_folio_NativeCore_nativeHandleRe
         let resp = if let Some(engine) = ENGINE.get() {
             handle_request(&engine.assets, &method_s, &url_s, &engine.cached_csp)
         } else {
-            // Defensive fallback if invoked before nativeInit: use passed AssetManager directly.
-            if asset_manager.is_null() {
-                return Err("NativeCore not initialized and assetManager is null".to_string());
-            }
-            let global_ref = env
-                .new_global_ref(&asset_manager)
-                .map_err(|e| format!("new_global_ref(AssetManager): {e}"))?;
-            let raw_mgr = unsafe { AAssetManager_fromJava(env.get_raw(), asset_manager.as_raw()) };
-            let fallback_assets = unsafe { NdkAssetSource::from_raw(raw_mgr, global_ref) }
-                .ok_or_else(|| "AAssetManager_fromJava returned null".to_string())?;
-            let local_csp = OnceLock::new();
-            handle_request(&fallback_assets, &method_s, &url_s, &local_csp)
+            return Err("NativeCore not initialized".to_string());
         };
 
         response_to_object_array(&mut env, &resp)
@@ -374,11 +360,12 @@ pub extern "system" fn Java_io_github_ruirun0916_folio_NativeCore_nativeRegister
 pub extern "system" fn Java_io_github_ruirun0916_folio_NativeCore_nativeCleanupTempFiles<'local>(
     _env: JNIEnv<'local>,
     _class: JClass<'local>,
-) {
+    max_age_secs: jlong,
+) -> jni::sys::jint {
     let Ok(engine) = get_engine() else {
-        return;
+        return 0;
     };
-    let age = STARTUP_CLEANUP_MAX_AGE_SECS;
+    let age = if max_age_secs > 0 { max_age_secs as _ } else { STARTUP_CLEANUP_MAX_AGE_SECS };
     let mut removed = engine.exports.cleanup_stale_sessions(age);
     let empty = HashSet::new();
     removed += cleanup_dir_excluding(&engine.cache_dir.join("imports"), age, &empty);
@@ -387,6 +374,7 @@ pub extern "system" fn Java_io_github_ruirun0916_folio_NativeCore_nativeCleanupT
     if removed > 0 {
         log_info(&format!("Cleaned up {removed} stale temp files"));
     }
+    removed as jni::sys::jint
 }
 
 #[no_mangle]
@@ -468,7 +456,7 @@ pub extern "system" fn Java_io_github_ruirun0916_folio_NativeCore_nativeExportAb
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     export_id: JString<'local>,
-) {
+) -> jboolean {
     let result = (|| -> Result<(), String> {
         let engine = get_engine()?;
         let id = jstring_to_string(&mut env, &export_id)?;
@@ -479,7 +467,9 @@ pub extern "system" fn Java_io_github_ruirun0916_folio_NativeCore_nativeExportAb
     if let Err(e) = result {
         let _ = env.exception_clear();
         log_error(&format!("nativeExportAbort failed: {e}"));
+        return JNI_FALSE;
     }
+    JNI_TRUE
 }
 
 #[no_mangle]
@@ -487,15 +477,19 @@ pub extern "system" fn Java_io_github_ruirun0916_folio_NativeCore_nativeCheckUpd
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     release_json: JString<'local>,
+    current_version: JString<'local>,
+    device_abi: JString<'local>,
     force: jboolean,
 ) -> jstring {
     let res = match (|| -> Result<UpdateCheckResult, String> {
         let engine = get_engine()?;
         let raw = jstring_to_string(&mut env, &release_json)?;
+        let ver = jstring_to_opt_string(&mut env, &current_version)?;
+        let abi = jstring_to_opt_string(&mut env, &device_abi)?;
         Ok(engine.updates.check_release_json(
             &raw,
-            &engine.app_version,
-            &engine.device_abi,
+            &ver,
+            &abi,
             force != 0,
         ))
     })() {
@@ -531,8 +525,9 @@ pub extern "system" fn Java_io_github_ruirun0916_folio_NativeCore_nativeShouldAu
 >(
     _env: JNIEnv<'local>,
     _class: JClass<'local>,
+    now_ms: jlong,
 ) -> jboolean {
-    let now_ms = now_epoch_ms();
+    let now_ms = if now_ms > 0 { now_ms as _ } else { now_epoch_ms() };
     match get_engine() {
         Ok(engine) if engine.updates.should_auto_check(now_ms) => JNI_TRUE,
         _ => JNI_FALSE,
@@ -543,11 +538,14 @@ pub extern "system" fn Java_io_github_ruirun0916_folio_NativeCore_nativeShouldAu
 pub extern "system" fn Java_io_github_ruirun0916_folio_NativeCore_nativeRecordUpdateCheck<'local>(
     _env: JNIEnv<'local>,
     _class: JClass<'local>,
-) {
-    let now_ms = now_epoch_ms();
+    now_ms: jlong,
+) -> jboolean {
+    let now_ms = if now_ms > 0 { now_ms as _ } else { now_epoch_ms() };
     if let Err(e) = get_engine().and_then(|e| e.updates.record_check(now_ms)) {
         log_error(&format!("nativeRecordUpdateCheck failed: {e}"));
+        return JNI_FALSE;
     }
+    JNI_TRUE
 }
 
 #[no_mangle]
@@ -557,7 +555,7 @@ pub extern "system" fn Java_io_github_ruirun0916_folio_NativeCore_nativeDismissU
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     version: JString<'local>,
-) {
+) -> jboolean {
     let result = (|| -> Result<(), String> {
         let engine = get_engine()?;
         let ver = jstring_to_opt_string(&mut env, &version)?;
@@ -567,7 +565,9 @@ pub extern "system" fn Java_io_github_ruirun0916_folio_NativeCore_nativeDismissU
     if let Err(e) = result {
         let _ = env.exception_clear();
         log_error(&format!("nativeDismissUpdateVersion failed: {e}"));
+        return JNI_FALSE;
     }
+    JNI_TRUE
 }
 
 #[no_mangle]

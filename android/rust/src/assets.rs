@@ -62,7 +62,7 @@ impl DirAssetSource {
 
 impl AssetSource for DirAssetSource {
     fn read_asset(&self, rel_path: &str) -> Option<Vec<u8>> {
-        if let Some(sub) = rel_path.strip_prefix(".android/") {
+        if let Some(sub) = rel_path.strip_prefix("android-bridge/") {
             if let Some(ref bdir) = self.bridge_dir {
                 if let Some(bytes) = Self::read_confined(bdir, sub) {
                     return Some(bytes);

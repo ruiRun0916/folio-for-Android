@@ -112,8 +112,8 @@ pub fn handle_request(
     // 3. Android bridge scripts (`/.android/early.js` and `/.android/bridge.js`).
     if decoded_path == "/.android" || decoded_path.starts_with("/.android/") {
         let rel = match decoded_path.as_str() {
-            "/.android/early.js" => ".android/early.js",
-            "/.android/bridge.js" => ".android/bridge.js",
+            "/.android/early.js" => "android-bridge/early.js",
+            "/.android/bridge.js" => "android-bridge/bridge.js",
             _ => return HttpResponse::not_found(is_head),
         };
         let Some(body) = assets.read_asset(rel) else {
@@ -143,8 +143,8 @@ pub fn handle_request(
     // Defense-in-depth: never fall through to internal dot-namespaces.
     if rel_path == ".open"
         || rel_path.starts_with(".open/")
-        || rel_path == ".android"
-        || rel_path.starts_with(".android/")
+        || rel_path == "android-bridge"
+        || rel_path.starts_with("android-bridge/")
     {
         return HttpResponse::not_found(is_head);
     }
@@ -347,9 +347,9 @@ mod tests {
     #[test]
     fn serves_android_bridge_scripts_with_no_store_and_blocks_other_android_paths() {
         let mut map = HashMap::new();
-        map.insert(".android/early.js".to_string(), b"// early".to_vec());
-        map.insert(".android/bridge.js".to_string(), b"// bridge".to_vec());
-        map.insert(".android/secret.js".to_string(), b"// secret".to_vec());
+        map.insert("android-bridge/early.js".to_string(), b"// early".to_vec());
+        map.insert("android-bridge/bridge.js".to_string(), b"// bridge".to_vec());
+        map.insert("android-bridge/secret.js".to_string(), b"// secret".to_vec());
         let assets = MapAssets(map);
         let csp_cache = OnceLock::new();
 

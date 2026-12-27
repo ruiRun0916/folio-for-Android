@@ -167,7 +167,7 @@ val syncFolioWebAssets by tasks.registering(Sync::class) {
     }
 
     from(rootProject.file("bridge")) {
-        into(".android")
+        into("android-bridge")
     }
 }
 
