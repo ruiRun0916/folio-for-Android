@@ -34,6 +34,12 @@ vec3 folioAdapt(vec3 E) {
   vec3 b = E * (t / m);
   return b + (t - b) * 0.35 * (1.0 - t / m);
 }
+// … and to a weak one. In an open book the lit page throws its light on the one across, warm, and into the fold: no spot of a
+// page is darker than about least, and a shadow stays a shadow, but the text doesn't go under in it
+vec3 folioReach(vec3 E, float least) {
+  float l = dot(E, vec3(0.2126, 0.7152, 0.0722));
+  return l >= 2.0 * least ? E : E + vec3(1.32, 0.95, 0.56) * (least + l * l / (4.0 * least) - l);
+}
 // light to screen
 vec3 folioOut(vec3 c) {
   c = folioEase(c * ${EXPO});
@@ -71,6 +77,7 @@ export const lightUniforms = {
   beamM: { value: new THREE.Matrix4() },
   beamOn: { value: 0 },
   dusk: { value: 0 }, // 1: dark pages with light print
+  reach: { value: 0 }, // by lamplight, reading: so much light there is at least on every spot of a page, or its text would be lost
   nightK: { value: 1 }, // … how bright that print is: more in weak light, or it would be hard to read (lighting.js)
   tE: { value: null }, // the pages' own light: the room (rgb) and flame 0
   tK: { value: null }, // the window (rgb) and flame 1
@@ -389,6 +396,7 @@ uniform float glossMottle;
 uniform float laidK;
 uniform vec3 leafTint;
 uniform float nightK;
+uniform float reach;
 uniform float dusk;
 uniform float chart;
 uniform sampler2D tE;
@@ -783,7 +791,11 @@ void main() {
     E = mix(E, er, wr);
     open = mix(open, op, wr);
   }
-  vec3 c = col * folioAdapt(E);
+  if (reach > 0.0) E = folioReach(E, reach);
+  // (turned to the light it grows a little brighter, and keeps the colour of its paper: no blank white sheet)
+  float m = max(E.r, max(E.g, E.b));
+  vec3 lit = m > 0.96 ? E * ((0.96 + 0.05 * (1.0 - exp(-(m - 0.96) / 0.05))) / m) : E;
+  vec3 c = col * mix(lit, folioAdapt(E), wr);
   // light on the far face comes through the sheet, past the print on both sides
   thru *= airLight(chart + (front ? 1.0 : 0.0), -n0, -n0) * (1.0 - wr);
 #ifdef LAID
@@ -793,7 +805,8 @@ void main() {
 #else
   float sd = front ? 0.0 : 1.0;
   float rel = slant(n, n0, restFrom(sd));
-  vec3 c = col * folioAdapt(restLight(sd, open) * rel);
+  vec3 E = restLight(sd, open) * rel;
+  vec3 c = col * folioAdapt(reach > 0.0 ? folioReach(E, reach) : E);
 #endif
   // a glossy (coated) paper mirrors the room a little, a matte one (book wove) not at all; dried ink does, on any
   float roomGloss = smoothstep(0.7, 0.3, paperRough);

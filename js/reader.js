@@ -27,6 +27,7 @@ import { Turning } from './turning.js';
 import { Gestures } from './gestures.js';
 import { View } from './reader-view.js';
 import { Words } from './words.js';
+import { Notes } from './note.js';
 import { Thumbs } from './thumbs.js';
 import { clamp, lerp, seg, easeInOutCubic, easeOutCubic, easeInOutSine, smoothDamp, smoothstep } from './anim.js';
 
@@ -87,6 +88,7 @@ export class Reader {
     this.raycaster = new THREE.Raycaster();
     this.lastTap = { t: 0, x: 0, y: 0 };
     this.poses = { a: pose(), b: pose(), c: pose(), out: pose(), from: pose() };
+    this.initNotes();
   }
 
 
@@ -262,6 +264,8 @@ export class Reader {
     this.meta.openedAt = Date.now();
     store.putBook(this.meta).catch(() => {});
     app.ui.setReading(true, this);
+    app.ownWall = false;
+    if (app.lighting.dark) app.reTheme();
     this.updateBar();
     app.invalidate();
   }
@@ -301,6 +305,7 @@ export class Reader {
     this.twist(this.poses.from, this.openness, true);
     this.app.clearPeek();
     this.app.ui.setReading(false, this);
+    if (this.app.lighting.dark) this.app.reTheme();
     this.app.invalidate();
   }
 
@@ -336,6 +341,7 @@ export class Reader {
     this.s = this.sTarget;
     this.tl = 99;
     this.update(0, app.clock);
+    this.updateBar(); // (it was three leaves short of your place)
     // (it never swung open: the light it lies in, all at once)
     this.placeLightFrame();
     this.rigNow();
@@ -363,6 +369,7 @@ export class Reader {
   finishClose(again = false) {
     const app = this.app;
     this.closeup.clear();
+    this.lightBack(); // (or the next book would lie in light from below)
     for (const leaf of this.leafOf.values()) this.releaseLeaf(leaf);
     this.leafOf.clear();
     this.root.remove(this.model.group);
@@ -500,7 +507,8 @@ export class Reader {
     // zoom & pan
     if (this.moveView(dt, smoothDamp)) {
       busy = true;
-      if (this.picked) this.app.ui.placePicked();
+      if (this.picked || this.lit) this.app.ui.placePicked();
+      if (this.note) this.placeCaret();
       this.zoomSettleAt = time + 0.3;
     }
     if (this.zoomSettleAt && time > this.zoomSettleAt) {
@@ -552,6 +560,7 @@ export class Reader {
     this.lightStale = true;
     this.side = this.sideOf(this.sTarget, this.side);
     this.home();
+    this.updateBar(); // (one page in view, or both)
     if (this.sTarget !== this.s) this.jump(this.sTarget);
     // closed while you were close to a page: back to that spot
     if (this.nearSpot && this.jumpLanded == null) this.toSpot(this.nearSpot, true);
@@ -559,19 +568,22 @@ export class Reader {
 
 
   // =============================================================== light
+  /** The lights as they stand round a book that lies open. */
+  lightBack() {
+    const home = this.lightHome;
+    if (!home) return;
+    const U = lightUniforms;
+    U.keyDir.value.copy(home.key);
+    [U.flameP0.value, U.flameP1.value].forEach((v, i) => v.set(home.at[i].x, home.at[i].y, home.at[i].z, v.w));
+    U.turnV.value.set(1, 0);
+    this.lightHome = null;
+  }
+
   /** While a book read from the right turns round its spine (twist), the lights stay where they are: seen from it, they turn. */
   turnLight() {
     const U = lightUniforms;
     const all = [U.flameP0.value, U.flameP1.value];
-    if (this.openness >= 1) {
-      if (this.lightHome) {
-        U.keyDir.value.copy(this.lightHome.key);
-        all.forEach((v, i) => v.set(this.lightHome.at[i].x, this.lightHome.at[i].y, this.lightHome.at[i].z, v.w));
-        U.turnV.value.set(1, 0);
-        this.lightHome = null;
-      }
-      return;
-    }
+    if (this.openness >= 1) return this.lightBack();
     const home = (this.lightHome ||= { key: U.keyDir.value.clone(), at: all.map((v) => new THREE.Vector3(v.x, v.y, v.z)) });
     const a = Math.PI * (1 - this.openness);
     U.keyDir.value.copy(home.key).applyAxisAngle(UP, a);
@@ -737,6 +749,7 @@ export class Reader {
       m.userData.flag = f;
     }
     this.flags = flags;
+    this.placeFlags();
     // (flags need room over the page)
     this.refit = this.flagsUp !== flags.length > 0;
     if (this.phase !== 'reading') {
@@ -752,7 +765,7 @@ export class Reader {
     const { P } = leaf;
     const n = NARC + 1;
     let i = 1;
-    while (i < NARC - 1 && STATIONS[i] < f.u) i++;
+    while (i < NARC - 1 && STATIONS[i] < f.at) i++;
     const top = (NR - 1) * n;
     const at = (k, out) => out.set(P[k * 3], P[k * 3 + 1], P[k * 3 + 2]);
     at(top + i, _P);
@@ -797,7 +810,7 @@ export class Reader {
         const sd = f.k < c ? 1 : 0;
         const n = sd ? (fan ? shape.hL / (d.tp / N) : c) : fan ? shape.hR / (d.tp / N) : N - c;
         const from = sd ? (f.k + 0.5) / Math.max(n, 0.5) : (N - f.k - 0.5) / Math.max(n, 0.5);
-        shape.at(sd, Math.min(from, 1 - 0.05 / Math.max(0.06, shape.side[sd].h)), f.u * d.Wp, at);
+        shape.at(sd, Math.min(from, 1 - 0.05 / Math.max(0.06, shape.side[sd].h)), f.at * d.Wp, at);
         _P.set(at.x, d.Hp / 2, at.z);
         _T.set(Math.cos(at.a), 0, Math.sin(at.a));
         _U.set(0, 1, 0);
@@ -1003,6 +1016,7 @@ export class Reader {
 
   /** The app is being closed or put away: the last strokes and your place go in now. */
   saveNow() {
+    if (this.note) this.endNote();
     if (!this.active) return;
     if (this.ink) this.ink.saveNow();
     if (!this._saveT) return;
@@ -1013,7 +1027,8 @@ export class Reader {
 
   saveSpread() {
     this._saveT = 0;
-    if (!this.meta || !this.active || this.held) return;
+    // (while it still opens, it leafs to your place: that is where you are, not the leaf it has come to)
+    if (!this.meta || !this.active || this.held || this.phase === 'opening') return;
     // your place is where you are; if you went there from somewhere, the way back is kept with it
     this.meta.spread = this.s;
     if (this.solo) this.meta.side = this.side;
@@ -1172,7 +1187,7 @@ export class Reader {
       if (c === 'z') this.undo(e.shiftKey);
       else if (c === 'y') this.undo(true);
       else if (c === 'g') this.nextFind(e.shiftKey ? -1 : 1);
-      else if (c === 'c' && this.picked) this.app.ui.copyPicked();
+      else if (c === 'c' && (this.picked || this.lit)) this.app.ui.copyPicked();
       else return false;
       return true;
     }
@@ -1240,7 +1255,7 @@ export class Reader {
         return true;
       case 'Escape':
         if (this.tool) this.setTool(this.tool);
-        else if (this.picked) this.dropPicked();
+        else if (this.picked || this.lit) this.dropPicked();
         else if (this.search) this.endSearch();
         else if (this.zoomed) this.home();
         else this.close();
@@ -1253,7 +1268,7 @@ export class Reader {
 // The reader's parts, each in its own module, joined into one class: the fit (reader-fit.js), one page or both
 // (reader-view.js), the pages' images (pages.js) and small pictures (thumbs.js), turning leaves (turning.js), gestures
 // (gestures.js) and the words (words.js).
-for (const part of [ReaderFit, View, Pages, Turning, Gestures, Words, Thumbs]) {
+for (const part of [ReaderFit, View, Pages, Turning, Gestures, Words, Notes, Thumbs]) {
   const props = Object.getOwnPropertyDescriptors(part.prototype);
   delete props.constructor;
   Object.defineProperties(Reader.prototype, props);

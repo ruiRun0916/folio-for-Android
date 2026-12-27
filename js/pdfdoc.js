@@ -255,7 +255,8 @@ function finest(page) {
 
 /**
  * A page of another shape than the book's leaves a strip free on two sides: its own paper goes on there, as it is along its
- * edge (a scan's yellowed margin, a slide's ground), so that no white bar shows.
+ * edge (a scan's yellowed margin, a slide's ground), so that no white bar shows. (Looked at in several depths, the middle one
+ * counts: a frame drawn along the edge is not the paper.)
  */
 function paperBeyond(canvas, from, size, across) {
   const ctx = canvas.getContext('2d');
@@ -267,7 +268,11 @@ function paperBeyond(canvas, from, size, across) {
   const x = c.getContext('2d', { willReadFrequently: true });
   x.imageSmoothingQuality = 'high';
   ctx.imageSmoothingQuality = 'high';
-  const deep = Math.max(3, Math.round((across ? W : H) * 0.012));
+  const DEPTHS = 7;
+  const looks = makeCanvas(across ? DEPTHS : n, across ? n : DEPTHS);
+  const lx = looks.getContext('2d', { willReadFrequently: true });
+  lx.imageSmoothingQuality = 'high';
+  const deep = Math.max(DEPTHS, Math.round((across ? W : H) * 0.035));
   for (const far of [false, true]) {
     const gap = far ? (across ? W : H) - (from + size) : from;
     if (gap < 1) continue;
@@ -275,10 +280,15 @@ function paperBeyond(canvas, from, size, across) {
     // (cut out first: shrunk straight from the page, what lies beside the strip would get into it)
     const cut = makeCanvas(across ? deep : W, across ? H : deep);
     cut.getContext('2d').drawImage(canvas, across ? -at : 0, across ? 0 : -at);
-    x.drawImage(cut, 0, 0, c.width, c.height);
+    lx.drawImage(cut, 0, 0, looks.width, looks.height);
     cut.width = cut.height = 1;
+    const seen = lx.getImageData(0, 0, looks.width, looks.height).data;
+    const im = x.createImageData(c.width, c.height);
+    for (let i = 0; i < n; i++) {
+      const spots = Array.from({ length: DEPTHS }, (_, k) => 4 * (across ? i * DEPTHS + k : k * n + i)).sort((a, b) => seen[a] + seen[a + 1] + seen[a + 2] - seen[b] - seen[b + 1] - seen[b + 2]);
+      for (let k = 0; k < 4; k++) im.data[i * 4 + k] = seen[spots[DEPTHS >> 1] + k];
+    }
     // where something dark lies along the edge (a scanner's shadow, a rule, letters) the lighter paper beside it goes on
-    const im = x.getImageData(0, 0, c.width, c.height);
     const lum = (i) => im.data[i * 4] + im.data[i * 4 + 1] + im.data[i * 4 + 2];
     const order = [...Array(n).keys()].sort((a, b) => lum(b) - lum(a));
     const usual = order[Math.floor(n * 0.35)];
