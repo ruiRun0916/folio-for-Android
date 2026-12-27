@@ -91,4 +91,28 @@
   } catch (err) {
     console.warn('[FolioAndroid] initial insets failed:', err);
   }
+
+  // 4. Nested painter-worker guard on Android WebView:
+  // Upstream js/painter.js spawns painter-worker.js which in turn spawns a nested module Worker
+  // (ownWorker -> pdf.worker.min.mjs), reads back 20-35 MB RGBA buffers via OffscreenCanvas, and
+  // uploads via manual gl.texStorage2D(SRGB8_ALPHA8) strips. On Android System WebView this can
+  // stall or fail, leaving pages stuck on the blurred standInPage placeholder. Returning null from
+  // Painter.hire() cleanly falls back to renderPageToCanvas() (still using the primary pdf.js
+  // worker) and Three.js's standard canvasTexture upload path with lower peak RAM.
+  try {
+    const OrigWorker = window.Worker;
+    if (typeof OrigWorker === 'function') {
+      const WrappedWorker = function (scriptURL, options) {
+        if (String(scriptURL || '').includes('painter-worker.js')) {
+          throw new Error('Painter worker disabled on Android WebView');
+        }
+        return new OrigWorker(scriptURL, options);
+      };
+      WrappedWorker.prototype = OrigWorker.prototype;
+      Object.setPrototypeOf(WrappedWorker, OrigWorker);
+      window.Worker = WrappedWorker;
+    }
+  } catch (err) {
+    console.warn('[FolioAndroid] painter-worker guard failed:', err);
+  }
 })();

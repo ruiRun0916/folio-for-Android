@@ -643,16 +643,78 @@ a {
   var lang = (navigator.language || '').toLowerCase();
   if (lang.indexOf('zh') !== 0) return;
   var D = {
-    'Add a folder':'添加文件夹','A folder, as a shelf':'将文件夹作为书架','Catalogue':'书目','Files':'文件','Group':'分组','Order':'排序',
-    'Printed on this page':'本页内容','Arrange the shelf':'整理书架','Board':'板面','Bookshelf':'书架','Go to a page':'跳转页面',
-    'Light and room':'光线与房间','Lights':'灯光','Page':'页','Pages and tools':'页面与工具','These words':'这些词','Tool':'工具','Tools':'工具',
-    'Wall':'墙面','What was found':'搜索结果','Added':'添加时间','Antique':'古董','Author':'作者','Bamboo paper':'竹纸','Bible':'圣经纸',
-    'Black':'黑色','Book wove':'书写纸','Bright':'明亮','BY AUTHOR':'按作者','BY STATUS':'按状态','Candle':'烛光','Cloth':'布面','Coated':'铜版纸',
-    'Colour':'颜色','Compartments':'分格','Fireside':'炉火旁','FULL LIBRARY':'全部藏书','Glass':'玻璃','Indigo paper':'靛蓝纸','Label':'标签',
-    'Laid':'laid 纸','Leather':'皮革','Letter':'字母','Lettering':'字体','Letter paper':'信纸','Most marked':'标记最多','My order':'我的排序',
-    'My shelves':'我的书架','MY SHELVES':'我的书架','Newsprint':'新闻纸','None':'无','Oak':'橡木','Oil lamp':'油灯','Painted':'彩绘','Papyrus':'纸莎草',
-    'Parchment':'羊皮纸','Plaster':'灰泥','Progress':'进度','Rainy window':'雨窗','Recently read':'最近阅读','Save':'保存','Size':'大小',
-    'Status':'状态','Sunny window':'晴窗','The colour of the book':'书的颜色','Title':'标题'
+    // 顶部栏与常用
+    'Add a folder':'添加文件夹','A folder, as a shelf':'将文件夹作为书架','All books':'全部书籍','Arrange the shelf':'整理书架',
+    'Author':'作者','Added':'添加时间','Backup':'备份','Bin':'回收站','Board':'板面','Bookshelf':'书架','Bring back':'恢复',
+    'Catalogue':'书目','Clear':'清除','Close':'关闭','Colour':'颜色','Contents':'目录','Contents and marks':'目录与标记',
+    'Contents and notes':'目录与笔记','Copied':'已复制','Copy the highlighted words':'复制高亮文字','Could not copy':'无法复制',
+    'Details':'详情','Files':'文件','Front cover':'封面','Go to a page':'跳转页面','Group':'分组','Keep it':'保留',
+    'Keep them':'保留它们','Leave it as it is':'保持原样','Leave them':'暂不处理','Library':'书库','Minutes':'分钟',
+    'Most marked':'标记最多','My order':'我的排序','My shelves':'我的书架','MY SHELVES':'我的书架','BY AUTHOR':'按作者',
+    'BY STATUS':'按状态','FULL LIBRARY':'全部藏书','New books':'新书','New books too':'新书也如此','No connection':'无网络连接',
+    'None':'无','Nothing found':'未找到结果','Open':'打开','Open the book':'打开此书','Order':'排序','Page':'页',
+    'Pages':'页面','Pages and tools':'页面与工具','Printed on this page':'本页内容','Progress':'进度','Recently read':'最近阅读',
+    'Save':'保存','Search':'搜索','Search free libraries':'搜索免费书库','Search in this book':'在书中搜索','Search your books':'搜索你的书籍',
+    'Settings':'设置','Shelf':'书架','Side':'方向','Size':'大小','Status':'状态','Storage':'存储空间','Style':'样式',
+    'The end':'封底','These words':'这些词','Title':'标题','Tool':'工具','Tools':'工具','What was found':'搜索结果',
+    'Zoom':'缩放','How to':'使用指南',
+    // 设置与回收站、书架
+    'About this book':'关于本书','A picture of your own':'自定义封面图片','A section':'分组','A section\'s name':'分组名称',
+    'Add Folio to the Home Screen to keep your books safe.':'将 Folio 添加到主屏幕以妥善保存书籍。',
+    'Age':'陈旧度','Bind all books like this':'所有书籍都用此装帧','Binding for new books':'新书默认装帧',
+    'Books wear as you read them':'随阅读产生做旧痕迹','Bound in':'装帧材质','Bring a backup back':'还原备份',
+    'Delete the ticked books':'删除已选书籍','Delete them':'删除它们','Delete them for good':'永久删除',
+    'Export the PDF with its marks':'导出带标注的 PDF','Its name':'名称','Its own colour':'书籍原色','Its own cover':'书籍原封面',
+    'Like the others':'与其他书一致','Make the shelf':'创建书架','Name of a new shelf':'新书架名称','Name of the new shelf':'新书架名称',
+    'New shelf':'新建书架','New shelf …':'新建书架…','No section':'无分组','On no shelf':'未放入书架','Onto a shelf':'放入书架',
+    'Put the ticked books on a shelf':'将已选书籍放入书架','Remove the book':'移除书籍','Remove it, with its marks':'移除本书及其标注',
+    'Remove the shelf':'移除书架','Remove the shelf; its books stay':'移除书架（书籍保留）','Removed books':'已移除的书籍',
+    'Right to left':'从右向左','Save everything in one file':'将全部内容保存为一个文件','Section':'分组','Sections':'分组',
+    'Shade':'色调','Sheen':'光泽','Stamped':'压印','The book is read from right to left':'本书从右向左阅读',
+    'The book itself':'书籍本身','The other side’s print shows through more strongly':'背面文字透印更明显',
+    'The shelf':'书架','The shelf\'s name':'书架名称','Tick all':'全选','Tick several':'多选','Tooth':'纸面纹理',
+    'Wear':'磨损','Wears as you read':'阅读做旧','Weight':'厚重感','Strong shine-through':'强透印',
+    // 使用指南（手势与快捷键）
+    'Swipe, tap a side, or take the page by a corner':'滑动、点击侧边，或拖动书页一角翻页',
+    'Tap the middle to show or hide the buttons':'点击中间显示或隐藏按钮',
+    'Pinch, or tap the text twice':'双指捏合，或双击文字缩放',
+    'Hold a word to copy, mark or look it up; draw on for more':'长按文字可复制、标注或查词；继续拖动可选择更多',
+    'Touch a page in the air and it stops':'轻触翻动中的书页可使其停下',
+    'Tap a flag, then once more to go there':'点击书签，再点一次跳转到该页',
+    'Hold a tool for its colours and more':'长按工具可切换颜色等选项',
+    'Hold a book to move it along the shelf':'长按书籍可在书架上移动位置',
+    'Pen in hand, tap the paper and type':'选中钢笔后，轻点纸面即可打字做笔记',
+    'Your handwriting moves along with its lines':'手写笔记会随正文行位置移动',
+    'Page, or book':'翻页或切换书籍',
+    'Highlighter, pen, pencil, eraser':'荧光笔、钢笔、铅笔、橡皮',
+    'Bookmark':'书签','Light and room':'光线与房间','Reading glass':'放大镜','Back to where you were':'返回刚才位置',
+    // 书签与笔记
+    'A note on the page':'页面笔记','No bookmarks or marks yet':'暂无书签或标注','The bookmark':'书签',
+    'The bookmark\'s name':'书签名称','The ones before':'历史位置','Your notes':'你的笔记',
+    // 笔具与标注
+    'Chisel tip':'斜头','Eraser':'橡皮','Highlighter':'荧光笔','How much it follows your pressure':'压感灵敏度',
+    'Keep to the lines of text':'贴合文字行','Lead':'笔芯','Pen':'钢笔','Pencil':'铅笔','Round tip':'圆头',
+    'Steadiness':'防抖稳手','Strength':'浓度','Thickness':'粗细','Tip':'笔尖',
+    // 灯光与房间
+    'Bright':'明亮','Brightness':'亮度','Candle':'烛光','Daylight':'日光','Dimmer':'调光','Fire':'炉火',
+    'Fireside':'炉火旁','Five more minutes':'再读五分钟','Flames':'火焰','Flicker':'闪烁','Follow the clock':'跟随时间',
+    'Lights':'灯光','Oil lamp':'油灯','On the left':'在左侧','On the right':'在右侧','Plaster':'灰泥','Rain':'雨声',
+    'Rainy window':'雨窗','Breeze':'微风','Sun':'阳光','Sunny window':'晴窗','Time of day':'时间','Wall':'墙面',
+    'Warmth':'色温','Wick':'灯芯','Glass':'玻璃','Black':'黑色','Oak':'橡木','Painted':'彩绘','Compartments':'分格',
+    'The colour of the book':'书的颜色',
+    // 排版、纸张与装帧
+    'Antique':'古董','As it came':'保持原样','Bamboo paper':'竹纸','Bible':'圣经纸','Book wove':'书写纸','Classic':'经典',
+    'Cloth':'布面','Coated':'铜版纸','Critical':'校勘体','Curiosities':'珍奇体','Divide words':'自动断字',
+    'Easier to read':'易读模式','Essay':'散文','Even right edge':'两端对齐','Fine press':'精印','Go ahead':'继续',
+    'Indigo paper':'靛蓝纸','It could not be set like this':'无法按此样式排版','Label':'标签','Laid':'帘纹纸',
+    'Leather':'皮革','Letter':'字母','Lettering':'字体','Letter paper':'信纸','Margins':'页边距','Modern':'现代',
+    'Newsprint':'新闻纸','Notes at the end':'尾注','Novel':'小说','Paper':'纸张','Papyrus':'纸莎草','Parchment':'羊皮纸',
+    'Set new books like this':'新书默认使用此样式','Space between lines':'行距','Space between paragraphs':'段距',
+    'The style as it came':'保持原样式','Title on every page':'每页显示书名','Type':'排版','Typeface':'字体',
+    // 书目
+    'Ancient Greek':'古希腊语','Fetch it':'下载','Fetching it':'下载中','Language':'语言','On the shelf':'已在书架',
+    'This scan has pictures of its pages, but no words to search.':'该扫描件仅含页面图像，无法搜索文字。',
+    'Tick all':'全选'
   };
   var A = ['aria-label', 'title', 'placeholder'];
   function tr(s) {
