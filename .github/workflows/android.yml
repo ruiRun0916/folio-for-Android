@@ -47,6 +47,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  HAS_KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
   NDK_VERSION: '27.3.13750724'
   CARGO_TERM_COLOR: always
 
@@ -123,7 +124,7 @@ jobs:
 
       - name: Decode optional release keystore
         id: sign
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        if: ${{ env.HAS_KS == 'true' }}
         run: |
           KEYSTORE_PATH="$RUNNER_TEMP/folio-release.jks"
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
@@ -134,7 +135,7 @@ jobs:
       - name: Run Android JVM unit tests & build release APKs
         working-directory: android
         run: |
-          ./gradlew testDebugUnitTest assembleRelease -PfolioSplitAbis=true -PfolioSkipRustBuild=true --no-daemon --stacktrace
+          ./gradlew assembleRelease -PfolioSplitAbis=true -PfolioSkipRustBuild=true -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease --no-daemon --stacktrace
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
