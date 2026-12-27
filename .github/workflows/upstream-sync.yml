@@ -1,0 +1,136 @@
+# Automatically syncs upstream proclus381/folio updates into this repository,
+# validates compatibility with the Android Rust bridge, updates android/UPSTREAM.json,
+# pushes to main, and invokes the Android workflow to build and publish updated APKs.
+name: Upstream Sync
+
+on:
+  schedule:
+    # Check upstream proclus381/folio every 6 hours
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      force_release:
+        description: 'Force Android APK release even if upstream has no new commits'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync proclus381/folio
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      updated: ${{ steps.check.outputs.updated }}
+      prev_commit: ${{ steps.meta.outputs.prev_commit }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch upstream proclus381/folio
+        id: check
+        run: |
+          git remote add upstream https://github.com/proclus381/folio.git 2>/dev/null || git remote set-url upstream https://github.com/proclus381/folio.git
+          git fetch upstream main --tags
+          UPSTREAM_SHA=$(git rev-parse upstream/main)
+          echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
+          if git merge-base --is-ancestor "$UPSTREAM_SHA" HEAD; then
+            echo "Already up to date with upstream/main ($UPSTREAM_SHA)."
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "New upstream commits detected up to $UPSTREAM_SHA."
+            echo "updated=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Merge upstream/main cleanly
+        if: steps.check.outputs.updated == 'true'
+        id: merge
+        continue-on-error: true
+        run: |
+          git merge --no-edit upstream/main
+
+      - name: Open issue on merge conflict
+        if: steps.check.outputs.updated == 'true' && steps.merge.outcome == 'failure'
+        run: |
+          CONFLICTS=$(git diff --name-only --diff-filter=U || true)
+          git merge --abort || true
+          TITLE="Upstream sync conflict with proclus381/folio (${{ steps.check.outputs.upstream_sha }})"
+          BODY=$(cat <<EOF
+          Automated sync with \`proclus381/folio\` (\`${{ steps.check.outputs.upstream_sha }}\`) encountered merge conflicts and needs manual resolution.
+
+          **Conflicting files:**
+          \`\`\`
+          ${CONFLICTS}
+          \`\`\`
+
+          Run locally:
+          \`\`\`bash
+          git fetch https://github.com/proclus381/folio.git main
+          git merge FETCH_HEAD
+          python3 android/scripts/sync-upstream.py verify-compat
+          \`\`\`
+          EOF
+          )
+          EXISTING=$(gh issue list --state open --search "$TITLE" --json number --jq 'length')
+          if [ "$EXISTING" = "0" ]; then
+            gh issue create --title "$TITLE" --body "$BODY"
+          fi
+          exit 1
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify Android bridge compatibility with synced upstream
+        if: steps.check.outputs.updated == 'true'
+        id: compat
+        continue-on-error: true
+        run: python3 android/scripts/sync-upstream.py verify-compat
+
+      - name: Open issue on upstream hook breaking change
+        if: steps.check.outputs.updated == 'true' && steps.compat.outcome == 'failure'
+        run: |
+          TITLE="Upstream compatibility break detected (${{ steps.check.outputs.upstream_sha }})"
+          BODY="\`proclus381/folio\` updated to \`${{ steps.check.outputs.upstream_sha }}\`, and \`android/scripts/sync-upstream.py verify-compat\` detected missing or renamed hooks required by \`android/bridge/bridge.js\`. Please inspect the workflow logs and update the Android bridge before releasing."
+          EXISTING=$(gh issue list --state open --search "$TITLE" --json number --jq 'length')
+          if [ "$EXISTING" = "0" ]; then
+            gh issue create --title "$TITLE" --body "$BODY"
+          fi
+          exit 1
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update android/UPSTREAM.json and push to main
+        if: steps.check.outputs.updated == 'true'
+        id: meta
+        run: |
+          python3 android/scripts/sync-upstream.py update-metadata --commit "${{ steps.check.outputs.upstream_sha }}"
+          if ! git diff --quiet android/UPSTREAM.json; then
+            VERSION=$(python3 -c 'import json; d=json.load(open("android/UPSTREAM.json")); print(d["upstream_version"] if d["android_revision"]<=1 else f"{d[\"upstream_version\"]}-r{d[\"android_revision\"]}")')
+            git add android/UPSTREAM.json
+            git commit -m "Sync upstream proclus381/folio (${VERSION}, ${{ steps.check.outputs.upstream_sha }})"
+          fi
+          git push origin main
+
+  build-and-release:
+    name: Build & Publish Synced Android APK
+    needs: sync
+    if: needs.sync.outputs.updated == 'true' || inputs.force_release == true
+    uses: ./.github/workflows/android.yml
+    with:
+      publish_release: true
+      prev_upstream_commit: ${{ needs.sync.outputs.prev_commit }}
+    secrets: inherit

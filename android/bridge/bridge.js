@@ -1,0 +1,589 @@
+// Folio for Android — main runtime bridge (loaded via <script defer> before </body>).
+// Bridges Android native WebView shell (window.FolioAndroid) <-> upstream Folio (window.folio)
+// without modifying any upstream Folio files.
+(() => {
+  'use strict';
+
+  const STYLE_ID = 'folio-android-style';
+  const EXPORT_CHUNK_BYTES = 524288; // 512 KB slices
+  const B64_BLOCK_BYTES = 16384; // 16 KB sub-blocks to avoid call-stack overflow
+  const FOLDER_FETCH_CONCURRENCY = 4;
+  const CATALOGUE_FORGET_DELAY_MS = 10000;
+  const SAVE_TIMEOUT_MS = 2500;
+
+  const ANDROID_CSS = `
+#stage,
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+@media (max-width: 640px) {
+  #tray {
+    left: max(8px, var(--l));
+    right: max(8px, var(--r));
+  }
+  #toast {
+    max-width: min(560px, calc(100vw - 40px - var(--l) - var(--r)));
+  }
+}
+@media (max-width: 380px) {
+  #bar {
+    padding-left: calc(var(--l) + 6px);
+    padding-right: calc(var(--r) + 6px);
+  }
+  #bar .ib {
+    min-width: 38px;
+    height: 42px;
+  }
+  #bar .ib svg {
+    width: 22px;
+    height: 22px;
+  }
+  #bar #light-time {
+    font-size: 13px;
+    padding: 0 8px 0 0;
+  }
+}
+`;
+
+  function getNative() {
+    return window.FolioAndroid || null;
+  }
+
+  function injectAndroidStyle() {
+    try {
+      if (document.getElementById(STYLE_ID)) return;
+      const style = document.createElement('style');
+      style.id = STYLE_ID;
+      style.textContent = ANDROID_CSS;
+      (document.head || document.documentElement).appendChild(style);
+    } catch (err) {
+      console.warn('[FolioAndroid] style injection failed:', err);
+    }
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  async function waitForFolio() {
+    while (!window.folio) await sleep(20);
+    return window.folio;
+  }
+
+  async function waitForReady() {
+    while (!(window.folio && window.folio.lastRenderT)) await sleep(50);
+    return window.folio;
+  }
+
+  function parseJsonList(input) {
+    if (Array.isArray(input)) return input;
+    if (typeof input !== 'string' || !input.trim()) return [];
+    const parsed = JSON.parse(input);
+    return Array.isArray(parsed) ? parsed : [];
+  }
+
+  async function fetchFilesBounded(items, concurrency = FOLDER_FETCH_CONCURRENCY) {
+    const out = new Array(items.length);
+    let cursor = 0;
+    const workerCount = Math.min(Math.max(1, concurrency), items.length);
+    const worker = async () => {
+      while (cursor < items.length) {
+        const idx = cursor++;
+        const item = items[idx];
+        if (!item || !item.url) continue;
+        try {
+          const resp = await fetch(item.url);
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const blob = await resp.blob();
+          const name = String(item.name || 'book');
+          const file = new File([blob], name);
+          out[idx] = { file, item };
+        } catch (err) {
+          console.error('[FolioAndroid] fetch failed for', item.name || item.url, err);
+          out[idx] = { error: err, item };
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: workerCount }, worker));
+    return out;
+  }
+
+  function uint8ToBase64(bytes) {
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += B64_BLOCK_BYTES) {
+      const end = Math.min(i + B64_BLOCK_BYTES, bytes.length);
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, end));
+    }
+    return btoa(binary);
+  }
+
+  function inferMimeType(name) {
+    const lower = String(name || '').toLowerCase();
+    if (lower.endsWith('.pdf')) return 'application/pdf';
+    if (lower.endsWith('.zip')) return 'application/zip';
+    if (lower.endsWith('.epub')) return 'application/epub+zip';
+    if (lower.endsWith('.txt') || lower.endsWith('.md')) return 'text/plain';
+    if (lower.endsWith('.xml')) return 'application/xml';
+    return 'application/octet-stream';
+  }
+
+  // ------------------------------------------------------------------ window.__folioAndroid API
+
+  async function takeFiles(listJson) {
+    try {
+      const list = parseJsonList(listJson);
+      if (!list.length) return;
+      const folio = await waitForReady();
+      const fetched = await fetchFilesBounded(list, FOLDER_FETCH_CONCURRENCY);
+      const files = fetched.filter((r) => r && r.file).map((r) => r.file);
+      if (!files.length) {
+        folio.ui?.toast?.('Could not open file', 4000);
+        return;
+      }
+      if (files.length > 1) {
+        await folio.addFiles(files);
+        return;
+      }
+      if (/\.zip$/i.test(files[0].name)) {
+        await folio.bringBack(files[0]);
+        return;
+      }
+      // Exact parity with desktop/main.cjs:takeIn for single file imports.
+      let res = null;
+      await folio.queueImport(1, async () => {
+        const shelfId =
+          folio.shelf && folio.shelf.mode === 'case' && folio.shelf.row
+            ? folio.shelf.row.shelfId
+            : null;
+        res = await folio.takeFiles(files, shelfId);
+      });
+      const meta = res && (res.added[0] || (res.known[0] && res.known[0].meta));
+      if (meta) folio.openBookById(meta.id);
+    } catch (err) {
+      console.error('[FolioAndroid] takeFiles failed:', err);
+      window.folio?.ui?.toast?.('Could not open file', 4000);
+    }
+  }
+
+  async function takeFolder(listJson) {
+    try {
+      const list = parseJsonList(listJson);
+      if (!list.length) return;
+      const folio = await waitForReady();
+      const fetched = await fetchFilesBounded(list, FOLDER_FETCH_CONCURRENCY);
+      const files = [];
+      const relMap = new Map();
+      for (const entry of fetched) {
+        if (!entry || !entry.file) continue;
+        const rel = String(entry.item.relativePath || entry.item.name || entry.file.name).replace(
+          /\\/g,
+          '/',
+        );
+        files.push(entry.file);
+        relMap.set(entry.file, rel);
+      }
+      if (!files.length) {
+        folio.ui?.toast?.('No books in that folder', 3000);
+        return;
+      }
+      await folio.addFolder(files, (f) => relMap.get(f));
+    } catch (err) {
+      console.error('[FolioAndroid] takeFolder failed:', err);
+      window.folio?.ui?.toast?.('Could not open folder', 4000);
+    }
+  }
+
+  function handleBack() {
+    const f = window.folio;
+    if (!f) return false;
+    try {
+      if (f.ui && typeof f.ui.escape === 'function' && f.ui.escape()) return true;
+      if (f.peek) {
+        f.clearPeek();
+        return true;
+      }
+      if (f.reader && f.reader.isOpen) {
+        if (f.magnifier && f.magnifier.enabled) {
+          f.toggleMagnifier();
+          return true;
+        }
+        if (f.reader.tool) {
+          f.reader.setTool(f.reader.tool);
+          return true;
+        }
+        if (f.reader.picked) {
+          f.reader.dropPicked();
+          return true;
+        }
+        if (f.reader.search) {
+          f.reader.endSearch();
+          return true;
+        }
+        if (f.reader.zoomed) {
+          f.reader.home();
+          return true;
+        }
+        if (f.reader.phase !== 'closing') f.reader.close();
+        return true;
+      }
+    } catch (err) {
+      console.error('[FolioAndroid] handleBack failed:', err);
+    }
+    return false;
+  }
+
+  async function putAway(seqId) {
+    let completed = false;
+    const notifyDone = () => {
+      if (completed) return;
+      completed = true;
+      try {
+        getNative()?.onSaveComplete?.(seqId);
+      } catch (err) {
+        console.error('[FolioAndroid] onSaveComplete failed:', err);
+      }
+    };
+    const safetyTimer = setTimeout(notifyDone, SAVE_TIMEOUT_MS);
+    try {
+      if (window.folio && window.folio.reader && typeof window.folio.saveNow === 'function') {
+        window.folio.saveNow();
+      }
+      const drain = import('/js/store.js').then((s) =>
+        Promise.all([s.listBooks(), s.countMarks()]),
+      );
+      await Promise.race([drain, sleep(SAVE_TIMEOUT_MS)]);
+    } catch (err) {
+      console.error('[FolioAndroid] putAway failed:', err);
+    } finally {
+      clearTimeout(safetyTimer);
+      notifyDone();
+    }
+  }
+
+  function applyInsets(topDp, bottomDp, leftDp, rightDp) {
+    injectAndroidStyle();
+    try {
+      const px = (v) => `${Math.max(0, Math.round(Number.isFinite(+v) ? +v : 0))}px`;
+      const root = document.documentElement.style;
+      root.setProperty('--t', px(topDp));
+      root.setProperty('--b', px(bottomDp));
+      root.setProperty('--l', px(leftDp));
+      root.setProperty('--r', px(rightDp));
+      if (window.folio && window.folio.renderer && typeof window.folio.resize === 'function') {
+        window.folio.resize();
+      }
+    } catch (err) {
+      console.warn('[FolioAndroid] applyInsets failed:', err);
+    }
+  }
+
+  function showToast(message, durationMs) {
+    const ms = durationMs ?? 4000;
+    const msg = String(message ?? '');
+    const ui = window.folio && window.folio.ui;
+    if (ui && typeof ui.toast === 'function') {
+      try {
+        ui.toast(msg, ms);
+      } catch (err) {
+        console.warn('[FolioAndroid] showToast failed:', err);
+      }
+      return;
+    }
+    waitForReady()
+      .then((f) => f.ui?.toast?.(msg, ms))
+      .catch(() => {});
+  }
+
+  function showUpdateToast(version, releaseUrl) {
+    const ver = String(version || '').trim();
+    const url = String(releaseUrl || '').trim();
+    const msg = ver ? `Folio ${ver} is available` : 'A Folio update is available';
+
+    const show = (folio) => {
+      const ui = folio && folio.ui;
+      const toastEl = document.getElementById('toast');
+      if (!ui || typeof ui.toast !== 'function' || !toastEl) return;
+
+      const durationMs = 12000;
+      ui.toast(msg, durationMs);
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn';
+      btn.textContent = 'View';
+      toastEl.append(btn);
+      toastEl.classList.add('offer');
+
+      const openRelease = () => {
+        if (!/^https?:\/\//i.test(url)) return;
+        try {
+          const native = getNative();
+          if (native && typeof native.openExternalUrl === 'function') {
+            native.openExternalUrl(url);
+          } else {
+            window.open(url, '_blank', 'noopener');
+          }
+        } catch (err) {
+          console.error('[FolioAndroid] openExternalUrl failed:', err);
+        }
+      };
+
+      const onToastTap = (e) => {
+        if (e.target === btn || btn.contains(e.target)) return;
+        ui.taken && ui.taken(true);
+      };
+
+      ui.taken = (accepted) => {
+        ui.taken = null;
+        toastEl.removeEventListener('click', onToastTap);
+        btn.remove();
+        toastEl.classList.remove('offer');
+        if (!accepted) return;
+        ui.hideToast();
+        openRelease();
+      };
+
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        ui.taken && ui.taken(true);
+      });
+      toastEl.addEventListener('click', onToastTap);
+
+      clearTimeout(ui.toastT);
+      ui.toastT = setTimeout(() => ui.hideToast(), durationMs);
+    };
+
+    if (window.folio && window.folio.ui) {
+      show(window.folio);
+    } else {
+      waitForReady()
+        .then(show)
+        .catch(() => {});
+    }
+  }
+
+  window.__folioAndroid = {
+    takeFiles,
+    takeFolder,
+    handleBack,
+    putAway,
+    applyInsets,
+    showToast,
+    showUpdateToast,
+  };
+
+  // ------------------------------------------------------------------ DOM observers & interceptors
+
+  injectAndroidStyle();
+
+  // Route external links via Android native browser instead of WebView navigation.
+  document.addEventListener(
+    'click',
+    (e) => {
+      const native = getNative();
+      if (!native || typeof native.openExternalUrl !== 'function') return;
+      const link = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+      if (!link) return;
+      const rawHref = link.getAttribute('href') || '';
+      if (!/^https?:\/\//i.test(rawHref)) return;
+      let resolved;
+      try {
+        resolved = new URL(link.href, location.href);
+      } catch {
+        return;
+      }
+      if (link.target === '_blank' || resolved.origin !== location.origin) {
+        e.preventDefault();
+        e.stopPropagation();
+        try {
+          native.openExternalUrl(resolved.href);
+        } catch (err) {
+          console.error('[FolioAndroid] openExternalUrl failed:', err);
+        }
+      }
+    },
+    true,
+  );
+
+  // Observe mode, chrome visibility, theme, night mode, and theme-color meta tag.
+  let lastModeKey = null;
+  let modeFramePending = false;
+
+  function flushModeChanged(force = false) {
+    modeFramePending = false;
+    const native = getNative();
+    if (!native || typeof native.onModeChanged !== 'function') return;
+    const body = document.body;
+    if (!body) return;
+    const mode = body.dataset.mode || 'shelf';
+    const chromeHidden = body.dataset.chrome === 'hidden';
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    const themeColor = (metaTheme && metaTheme.getAttribute('content')) || '#e6e3db';
+    const theme = body.dataset.theme || 'light';
+    const isNight = body.hasAttribute('data-night') || theme === 'dark' || theme === 'color';
+    const key = `${mode}|${chromeHidden ? 1 : 0}|${themeColor}|${isNight ? 1 : 0}`;
+    if (!force && key === lastModeKey) return;
+    lastModeKey = key;
+    try {
+      native.onModeChanged(mode, chromeHidden, themeColor, isNight);
+    } catch (err) {
+      console.error('[FolioAndroid] onModeChanged failed:', err);
+    }
+  }
+
+  function scheduleModeChanged() {
+    if (modeFramePending) return;
+    modeFramePending = true;
+    if (document.hidden || typeof requestAnimationFrame !== 'function') {
+      setTimeout(() => flushModeChanged(false), 0);
+    } else {
+      requestAnimationFrame(() => flushModeChanged(false));
+    }
+  }
+
+  try {
+    const modeObserver = new MutationObserver(scheduleModeChanged);
+    if (document.body) {
+      modeObserver.observe(document.body, {
+        attributes: true,
+        attributeFilter: ['data-mode', 'data-chrome', 'data-theme', 'data-night'],
+      });
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      modeObserver.observe(metaTheme, {
+        attributes: true,
+        attributeFilter: ['content'],
+      });
+    }
+  } catch (err) {
+    console.warn('[FolioAndroid] mode observer setup failed:', err);
+  }
+
+  // ------------------------------------------------------------------ Folio instance hooks
+
+  function attachFolioHooks(folio) {
+    const native = getNative();
+
+    // Hook folder picker -> Android SAF ACTION_OPEN_DOCUMENT_TREE.
+    if (native && typeof native.pickFolder === 'function') {
+      folio.pickFolder = () => {
+        try {
+          getNative()?.pickFolder?.();
+        } catch (err) {
+          console.error('[FolioAndroid] pickFolder failed:', err);
+        }
+      };
+    }
+
+    // Hook file export (annotated PDF & library backup ZIP) -> chunked base64 stream.
+    if (native && typeof native.exportBegin === 'function') {
+      folio.giveFile = async (file, title) => {
+        const n = getNative();
+        if (!n || typeof n.exportBegin !== 'function') return false;
+        const fileName = String((file && file.name) || (title ? `${title}.pdf` : 'export.bin'));
+        const mimeType = (file && file.type) || inferMimeType(fileName);
+        const totalBytes = Number(file && file.size) || 0;
+        let exportId = null;
+        try {
+          exportId = n.exportBegin(fileName, mimeType, totalBytes);
+          if (!exportId) throw new Error('Could not start export');
+          for (let offset = 0; offset < totalBytes; offset += EXPORT_CHUNK_BYTES) {
+            const slice = file.slice(offset, Math.min(offset + EXPORT_CHUNK_BYTES, totalBytes));
+            const buf = await slice.arrayBuffer();
+            const b64 = uint8ToBase64(new Uint8Array(buf));
+            if (!n.exportChunk(exportId, b64)) {
+              throw new Error('Could not write export chunk');
+            }
+          }
+          const ok = n.exportFinish(exportId, String(title || fileName));
+          if (!ok) {
+            try {
+              n.exportAbort?.(exportId);
+            } catch {}
+            folio.ui?.toast?.('Export failed', 4000);
+            return false;
+          }
+          exportId = null;
+          return true;
+        } catch (err) {
+          if (exportId) {
+            try {
+              n.exportAbort?.(exportId);
+            } catch {}
+          }
+          console.error('[FolioAndroid] giveFile export failed:', err);
+          folio.ui?.toast?.('Export failed: ' + (err && err.message ? err.message : err), 5000);
+          return false;
+        }
+      };
+    }
+
+    // Catalogue RAM cleanup: free the catalogue search worker ~10s after leaving catalogue mode.
+    try {
+      const panel = document.getElementById('panel');
+      const panelName = document.getElementById('panel-name');
+      let wasCatalogue = false;
+      let forgetTimer = null;
+
+      const checkCatalogue = () => {
+        const inCatalogue = Boolean(
+          folio.ui && folio.ui.panelMode === 'catalogue' && panel && !panel.hidden,
+        );
+        if (inCatalogue) {
+          wasCatalogue = true;
+          if (forgetTimer) {
+            clearTimeout(forgetTimer);
+            forgetTimer = null;
+          }
+        } else if (wasCatalogue) {
+          wasCatalogue = false;
+          if (forgetTimer) clearTimeout(forgetTimer);
+          forgetTimer = setTimeout(() => {
+            forgetTimer = null;
+            if (folio.ui && folio.ui.panelMode === 'catalogue' && panel && !panel.hidden) return;
+            import('/js/catalogue.js')
+              .then((mod) => mod && typeof mod.forget === 'function' && mod.forget())
+              .catch(() => {});
+          }, CATALOGUE_FORGET_DELAY_MS);
+        }
+      };
+
+      const catObserver = new MutationObserver(checkCatalogue);
+      if (panel) {
+        catObserver.observe(panel, { attributes: true, attributeFilter: ['hidden'] });
+      }
+      if (panelName) {
+        catObserver.observe(panelName, { childList: true, characterData: true, subtree: true });
+      }
+      checkCatalogue();
+    } catch (err) {
+      console.warn('[FolioAndroid] catalogue cleanup observer failed:', err);
+    }
+
+    flushModeChanged(true);
+  }
+
+  // Bootstrap lifecycle: attach hooks as soon as window.folio appears, then call onReady once rendered.
+  let readyNotified = false;
+  (async () => {
+    try {
+      const folio = await waitForFolio();
+      attachFolioHooks(folio);
+      await waitForReady();
+      flushModeChanged(false);
+      if (!readyNotified) {
+        readyNotified = true;
+        try {
+          getNative()?.onReady?.();
+        } catch (err) {
+          console.error('[FolioAndroid] onReady failed:', err);
+        }
+      }
+    } catch (err) {
+      console.error('[FolioAndroid] bootstrap failed:', err);
+    }
+  })();
+})();

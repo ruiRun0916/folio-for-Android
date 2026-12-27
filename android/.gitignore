@@ -1,0 +1,17 @@
+# Rust build artifacts
+rust/target/
+
+# Gradle & Android build artifacts
+.gradle/
+build/
+app/build/
+dist/
+local.properties
+*.iml
+.idea/
+captures/
+*.hprof
+
+# Keystores (never commit private signing keys)
+*.jks
+*.keystore

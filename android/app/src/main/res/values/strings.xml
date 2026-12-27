@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Folio</string>
+    <string name="export_save_to_device">Save to device</string>
+    <string name="export_share">Share</string>
+    <string name="export_cancel">Cancel</string>
+    <string name="export_saved_toast">Saved %1$s</string>
+    <string name="export_failed_toast">Could not save file</string>
+    <string name="folder_no_books_toast">No supported books found in folder</string>
+    <string name="back_exit_toast">Press back again to exit</string>
+</resources>

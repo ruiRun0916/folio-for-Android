@@ -1,0 +1,216 @@
+# Builds and tests Folio for Android (Rust native core + lightweight Android shell).
+# Publishes per-ABI and universal APKs on GitHub Releases when invoked with publish_release=true
+# (e.g., from upstream-sync.yml or manual workflow_dispatch) or when a new version is pushed to main.
+name: Android
+
+on:
+  push:
+    branches: ['main']
+    paths:
+      - 'android/**'
+      - 'index.html'
+      - 'css/**'
+      - 'js/**'
+      - 'assets/**'
+      - 'fonts/**'
+      - 'icons/**'
+      - 'vendor/**'
+      - '.github/workflows/android.yml'
+  pull_request:
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish a GitHub Release with built APKs'
+        type: boolean
+        default: true
+      prerelease:
+        description: 'Mark GitHub Release as pre-release'
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      publish_release:
+        type: boolean
+        default: true
+      prev_upstream_commit:
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NDK_VERSION: '27.3.13750724'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify-and-build:
+    name: Rust & Android Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      version_name: ${{ steps.ver.outputs.version_name }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify upstream compatibility hooks
+        run: python3 android/scripts/sync-upstream.py verify-compat
+
+      - name: Read Android version info
+        id: ver
+        run: python3 android/scripts/sync-upstream.py version-info
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Rust toolchain with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          components: clippy
+
+      - name: Cache Cargo registry & build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            android/rust/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('android/rust/Cargo.toml', 'android/rust/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle.properties', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Run Rust unit & integration tests
+        working-directory: android/rust
+        run: |
+          cargo test --all-targets
+          cargo clippy --all-targets -- -D warnings
+
+      - name: Install Android NDK ${{ env.NDK_VERSION }}
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Cross-compile Rust core for arm64-v8a, armeabi-v7a, x86_64
+        run: |
+          chmod +x android/scripts/build-rust.sh android/gradlew
+          FOLIO_ANDROID_ABIS="arm64-v8a,armeabi-v7a,x86_64" android/scripts/build-rust.sh release
+
+      - name: Decode optional release keystore
+        id: sign
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        run: |
+          KEYSTORE_PATH="$RUNNER_TEMP/folio-release.jks"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+
+      - name: Run Android JVM unit tests & build release APKs
+        working-directory: android
+        run: |
+          ./gradlew testDebugUnitTest assembleRelease -PfolioSplitAbis=true -PfolioSkipRustBuild=true --no-daemon --stacktrace
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
+      - name: Stage & verify APKs
+        run: |
+          VERSION="${{ steps.ver.outputs.version_name }}"
+          OUT="android/dist"
+          mkdir -p "$OUT"
+          APK_DIR="android/app/build/outputs/apk/release"
+          ls -lh "$APK_DIR"
+          for abi in arm64-v8a armeabi-v7a x86_64 universal; do
+            src=$(find "$APK_DIR" -maxdepth 2 -name "*${abi}*.apk" | head -n 1)
+            if [ -n "$src" ]; then
+              cp "$src" "$OUT/Folio-${VERSION}-android-${abi}.apk"
+            fi
+          done
+          (cd "$OUT" && sha256sum Folio-*.apk > SHA256SUMS.txt)
+          ls -lh "$OUT"
+          cat "$OUT/SHA256SUMS.txt"
+
+      - name: Run headless bridge E2E tests
+        if: hashFiles('android/test/bridge.test.mjs') != ''
+        run: |
+          node --version
+          if [ -d desktop/node_modules/playwright-core ]; then
+            node --test android/test/bridge.test.mjs
+          else
+            (cd desktop && npm ci --ignore-scripts)
+            npx --prefix desktop playwright-core install chromium
+            node --test android/test/bridge.test.mjs
+          fi
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: folio-android-${{ steps.ver.outputs.version_name }}
+          path: |
+            android/dist/Folio-*.apk
+            android/dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: >
+          github.ref == 'refs/heads/main' &&
+          (
+            (github.event_name == 'workflow_dispatch' && inputs.publish_release) ||
+            (github.event_name == 'workflow_call' && inputs.publish_release) ||
+            github.event_name == 'push'
+          )
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          VERSION="${{ steps.ver.outputs.version_name }}"
+          if [ "${{ github.event_name }}" = "push" ] && gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; skipping automatic publish on push."
+            exit 0
+          fi
+          python3 android/scripts/sync-upstream.py release-notes \
+            --tag "$TAG" \
+            --repo "${{ github.repository }}" \
+            --prev-commit "${{ inputs.prev_upstream_commit || '' }}" > android/dist/release-notes.md
+          FLAGS=()
+          if [ "${{ inputs.prerelease || false }}" = "true" ]; then
+            FLAGS+=(--prerelease)
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" android/dist/Folio-*.apk android/dist/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --notes-file android/dist/release-notes.md
+          else
+            gh release create "$TAG" \
+              android/dist/Folio-*.apk android/dist/SHA256SUMS.txt \
+              --target "$GITHUB_SHA" \
+              --title "Folio for Android $VERSION" \
+              --notes-file android/dist/release-notes.md \
+              "${FLAGS[@]}"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
