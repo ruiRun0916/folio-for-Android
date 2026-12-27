@@ -566,11 +566,62 @@ a {
     flushModeChanged(true);
   }
 
+  // High-DPI text sharpness on Android screens.
+  // Upstream (js/main.js) caps WebGL pixelRatio at 2, which is fine on Retina Macs (DPR 2) and iPads,
+  // but Android phones commonly run at DPR 2.75–3.5. At pixelRatio 2 on a 3x screen the compositor
+  // upscales the whole 3D page ~1.5x, blurring every letter on both PDFs and typeset Markdown. It also
+  // shrinks computeTexHeight()'s onScreen estimate toward its 1600px floor and delays closeup.js. Here
+  // we let pixelRatio follow devicePixelRatio up to 3, bounded by a backbuffer dot budget so MSAA
+  // framebuffers stay modest on large tablets; low-RAM devices keep upstream's cap of 2.
+  const SHARP_MAX_BACKBUFFER_DOTS = 4.2e6;
+
+  function installSharpRenderer(folio) {
+    let lowRam = false;
+    try {
+      const native = getNative();
+      if (native && typeof native.isLowRam === 'function') {
+        lowRam = Boolean(native.isLowRam());
+      } else if (Number(navigator.deviceMemory) > 0 && Number(navigator.deviceMemory) <= 3) {
+        lowRam = true;
+      }
+    } catch {}
+
+    const desiredRatio = () => {
+      const dpr = window.devicePixelRatio || 1;
+      if (lowRam) return Math.min(dpr, 2);
+      const w = folio.w || folio.width || window.innerWidth || 1;
+      const h = folio.h || folio.height || window.innerHeight || 1;
+      const areaCap = Math.sqrt(SHARP_MAX_BACKBUFFER_DOTS / Math.max(1, w * h));
+      return Math.max(1, Math.min(dpr, 3, areaCap));
+    };
+
+    let patched = null;
+    const patchRenderer = () => {
+      const renderer = folio.renderer;
+      if (!renderer || renderer === patched) return;
+      patched = renderer;
+      const origSet = renderer.setPixelRatio.bind(renderer);
+      renderer.setPixelRatio = () => origSet(desiredRatio());
+      origSet(desiredRatio());
+    };
+
+    patchRenderer();
+    if (!folio.renderer && typeof folio.initRenderer === 'function') {
+      const origInitRenderer = folio.initRenderer;
+      folio.initRenderer = function (...args) {
+        const out = origInitRenderer.apply(this, args);
+        patchRenderer();
+        return out;
+      };
+    }
+  }
+
   // Bootstrap lifecycle: attach hooks as soon as window.folio appears, then call onReady once rendered.
   let readyNotified = false;
   (async () => {
     try {
       const folio = await waitForFolio();
+      installSharpRenderer(folio);
       attachFolioHooks(folio);
       await waitForReady();
       flushModeChanged(false);

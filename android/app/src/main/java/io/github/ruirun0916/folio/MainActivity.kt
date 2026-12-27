@@ -463,6 +463,8 @@ class MainActivity : ComponentActivity(), AndroidBridge.Host {
                 setSupportZoom(false)
                 builtInZoomControls = false
                 displayZoomControls = false
+                // Keep DOM UI text at 100% regardless of system font scale so bars never cover book pages.
+                textZoom = 100
                 setSupportMultipleWindows(true)
                 useWideViewPort = true
                 loadWithOverviewMode = true
