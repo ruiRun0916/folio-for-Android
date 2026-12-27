@@ -71,7 +71,7 @@ data class NormalizedAcceptTypes(
  * Android's SAF file picker (`EXTRA_MIME_TYPES`) only accepts strict `type/subtype` MIME strings
  * and many OEM document providers classify `.epub`, `.md`, `.tei`, `.gz`, `.json`, or `.zip`
  * inconsistently (often as `application/octet-stream`). Whenever any non-MIME extension that
- * Android does not uniformly recognize is requested, this falls back to `*/*` without a
+ * Android does not uniformly recognize is requested, this falls back to a wildcard MIME type without a
  * restrictive `EXTRA_MIME_TYPES` list so books and backups are never greyed out.
  */
 object FolioMimeHelper {
