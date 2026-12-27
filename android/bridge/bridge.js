@@ -587,3 +587,51 @@ a {
     }
   })();
 })();
+;(function () {
+  'use strict';
+  var lang = (navigator.language || '').toLowerCase();
+  if (lang.indexOf('zh') !== 0) return;
+  var D = {
+    'Add a folder':'添加文件夹','A folder, as a shelf':'将文件夹作为书架','Catalogue':'书目','Files':'文件','Group':'分组','Order':'排序',
+    'Printed on this page':'本页内容','Arrange the shelf':'整理书架','Board':'板面','Bookshelf':'书架','Go to a page':'跳转页面',
+    'Light and room':'光线与房间','Lights':'灯光','Page':'页','Pages and tools':'页面与工具','These words':'这些词','Tool':'工具','Tools':'工具',
+    'Wall':'墙面','What was found':'搜索结果','Added':'添加时间','Antique':'古董','Author':'作者','A–Z':'A–Z','Bamboo paper':'竹纸','Bible':'圣经纸',
+    'Black':'黑色','Book wove':'书写纸','Bright':'明亮','BY AUTHOR':'按作者','BY STATUS':'按状态','Candle':'烛光','Cloth':'布面','Coated':'铜版纸',
+    'Colour':'颜色','Compartments':'分格','Fireside':'炉火旁','FULL LIBRARY':'全部藏书','Glass':'玻璃','Indigo paper':'靛蓝纸','Label':'标签',
+    'Laid':'laid 纸','Leather':'皮革','Letter':'字母','Lettering':'字体','Letter paper':'信纸','Most marked':'标记最多','My order':'我的排序',
+    'My shelves':'我的书架','MY SHELVES':'我的书架','Newsprint':'新闻纸','None':'无','Oak':'橡木','Oil lamp':'油灯','Painted':'彩绘','Papyrus':'纸莎草',
+    'Parchment':'羊皮纸','Plaster':'灰泥','Progress':'进度','Rainy window':'雨窗','Recently read':'最近阅读','Save':'保存','Size':'大小',
+    'Status':'状态','Sunny window':'晴窗','The colour of the book':'书的颜色','Title':'标题','Folio':'Folio'
+  };
+  var A = ['aria-label', 'title', 'placeholder'];
+  function tr(s) {
+    var t = s.trim();
+    if (!t || !Object.prototype.hasOwnProperty.call(D, t)) return null;
+    return s.replace(t, D[t]);
+  }
+  function node(n) {
+    if (n.nodeType === 3) {
+      var r = tr(n.nodeValue); if (r !== null) n.nodeValue = r;
+    } else if (n.nodeType === 1) {
+      var tag = n.tagName; if (tag === 'SCRIPT' || tag === 'STYLE') return;
+      for (var i = 0; i < A.length; i++) {
+        var v = n.getAttribute(A[i]);
+        if (v) { var x = tr(v); if (x !== null) n.setAttribute(A[i], x); }
+      }
+      for (var c = n.firstChild; c; c = c.nextSibling) node(c);
+    }
+  }
+  function start() {
+    document.documentElement.lang = 'zh-CN';
+    node(document.documentElement);
+    new MutationObserver(function (ms) {
+      for (var i = 0; i < ms.length; i++) {
+        var m = ms[i];
+        if (m.type === 'childList') for (var j = 0; j < m.addedNodes.length; j++) node(m.addedNodes[j]);
+        else if (m.type === 'characterData') node(m.target);
+        else if (m.type === 'attributes') node(m.target);
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: A });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
