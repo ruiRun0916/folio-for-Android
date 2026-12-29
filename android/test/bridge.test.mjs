@@ -645,7 +645,7 @@ test('Folio for Android runtime bridge & compatibility E2E suite', { timeout: 24
           if (text.includes('\r')) crlfLists.push(n);
         }
         const cat = await import('/js/catalogue.js');
-        const searchRes = await cat.search({ words: 'red house mystery', lib: 'standard' });
+        const searchRes = await cat.search({ text: 'red house mystery', lib: 'standard' });
         cat.forget();
 
         return {
