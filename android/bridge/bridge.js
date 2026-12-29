@@ -711,10 +711,20 @@ a {
     'Newsprint':'新闻纸','Notes at the end':'尾注','Novel':'小说','Paper':'纸张','Papyrus':'纸莎草','Parchment':'羊皮纸',
     'Set new books like this':'新书默认使用此样式','Space between lines':'行距','Space between paragraphs':'段距',
     'The style as it came':'保持原样式','Title on every page':'每页显示书名','Type':'排版','Typeface':'字体',
-    // 书目
+    // 书目与筛选
     'Ancient Greek':'古希腊语','Fetch it':'下载','Fetching it':'下载中','Language':'语言','On the shelf':'已在书架',
+    'Filters':'筛选','Subject':'主题','Period':'时期','Latin':'拉丁语',
     'This scan has pictures of its pages, but no words to search.':'该扫描件仅含页面图像，无法搜索文字。',
-    'Tick all':'全选'
+    // v1.0.4 词典
+    'Dictionaries':'词典','Dictionary':'词典','All dictionaries':'全部词典','Another dictionary':'其他词典',
+    'Look it up':'查词','Look up a word':'查词','Look words up in this one':'默认用此词典查词',
+    'No dictionary for this script':'暂无适用于该文字的词典','Search in this dictionary':'在此词典中搜索',
+    // 工具栏、翻页与高亮操作
+    'Add books':'添加书籍','Another colour':'换一种颜色','Back':'返回','Back to the shelf':'返回书架',
+    'Copy':'复制','Dark pages':'深色纸页','Desktop app':'桌面版应用','Download the desktop app':'下载桌面版应用',
+    'End the search':'结束搜索','Find in this book':'在书中查找','Next page':'下一页','No tool':'无工具',
+    'Previous page':'上一页','Redo':'重做','Remove the highlight':'删除高亮','The next one':'下一个',
+    'The one before':'上一个','Undo':'撤销'
   };
   var A = ['aria-label', 'title', 'placeholder'];
   function tr(s) {

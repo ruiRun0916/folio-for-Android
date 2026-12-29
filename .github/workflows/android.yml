@@ -38,12 +38,15 @@ on:
       prev_upstream_commit:
         type: string
         default: ''
+      target_sha:
+        type: string
+        default: ''
 
 permissions:
   contents: write
 
 concurrency:
-  group: android-${{ github.event_name }}-${{ github.ref }}
+  group: android-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -64,6 +67,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ inputs.target_sha || github.sha }}
 
       - name: Verify upstream compatibility hooks
         run: python3 android/scripts/sync-upstream.py verify-compat
@@ -208,7 +212,7 @@ jobs:
           else
             gh release create "$TAG" \
               android/dist/Folio-*.apk android/dist/SHA256SUMS.txt \
-              --target "$GITHUB_SHA" \
+              --target "${{ inputs.target_sha || github.sha }}" \
               --title "Folio for Android $VERSION" \
               --notes-file android/dist/release-notes.md \
               "${FLAGS[@]}"

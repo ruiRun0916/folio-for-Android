@@ -30,6 +30,7 @@ jobs:
     outputs:
       updated: ${{ steps.check.outputs.updated }}
       prev_commit: ${{ steps.meta.outputs.prev_commit }}
+      synced_sha: ${{ steps.meta.outputs.synced_sha }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -46,7 +47,8 @@ jobs:
         id: check
         run: |
           git remote add upstream https://github.com/proclus381/folio.git 2>/dev/null || git remote set-url upstream https://github.com/proclus381/folio.git
-          git fetch upstream main --tags
+          # Use --no-tags so upstream release tags (e.g. v1.0.3) never collide with tags created on this fork.
+          git fetch --no-tags upstream main
           UPSTREAM_SHA=$(git rev-parse upstream/main)
           echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
           if git merge-base --is-ancestor "$UPSTREAM_SHA" HEAD; then
@@ -80,7 +82,7 @@ jobs:
 
           Run locally:
           \`\`\`bash
-          git fetch https://github.com/proclus381/folio.git main
+          git fetch --no-tags https://github.com/proclus381/folio.git main
           git merge FETCH_HEAD
           python3 android/scripts/sync-upstream.py verify-compat
           \`\`\`
@@ -119,10 +121,18 @@ jobs:
         run: |
           python3 android/scripts/sync-upstream.py update-metadata --commit "${{ steps.check.outputs.upstream_sha }}"
           if ! git diff --quiet android/UPSTREAM.json; then
-            VERSION=$(python3 -c 'import json; d=json.load(open("android/UPSTREAM.json")); print(d["upstream_version"] if d["android_revision"]<=1 else f"{d[\"upstream_version\"]}-r{d[\"android_revision\"]}")')
+            VERSION=$(python3 - <<'PY'
+          import json
+          d = json.load(open("android/UPSTREAM.json", encoding="utf-8"))
+          v, r = d["upstream_version"], int(d["android_revision"])
+          print(v if r <= 1 else f"{v}-r{r}")
+          PY
+          )
             git add android/UPSTREAM.json
             git commit -m "Sync upstream proclus381/folio (${VERSION}, ${{ steps.check.outputs.upstream_sha }})"
           fi
+          SYNCED_SHA=$(git rev-parse HEAD)
+          echo "synced_sha=$SYNCED_SHA" >> "$GITHUB_OUTPUT"
           git push origin main
 
   build-and-release:
@@ -133,4 +143,5 @@ jobs:
     with:
       publish_release: true
       prev_upstream_commit: ${{ needs.sync.outputs.prev_commit }}
+      target_sha: ${{ needs.sync.outputs.synced_sha }}
     secrets: inherit
