@@ -1,7 +1,7 @@
 {
   "upstream_repo": "proclus381/folio",
   "upstream_branch": "main",
-  "upstream_commit": "791256d493a0b40a3f3dea04e787083a612f6a06",
-  "upstream_version": "1.0.5",
+  "upstream_commit": "0b117f92ad3fdb064569a14e82481e0b217aeae4",
+  "upstream_version": "1.1.0",
   "android_revision": 1
 }
