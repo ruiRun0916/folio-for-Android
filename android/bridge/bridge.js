@@ -724,7 +724,18 @@ a {
     'Copy':'复制','Dark pages':'深色纸页','Desktop app':'桌面版应用','Download the desktop app':'下载桌面版应用',
     'End the search':'结束搜索','Find in this book':'在书中查找','Next page':'下一页','No tool':'无工具',
     'Previous page':'上一页','Redo':'重做','Remove the highlight':'删除高亮','The next one':'下一个',
-    'The one before':'上一个','Undo':'撤销'
+    'The one before':'上一个','Undo':'撤销',
+    // v1.0.5 / v1.1.0 书柜、桌面、分类与整理
+    'All of it':'全部','Bookcase':'书柜','Folders':'文件夹','New':'新书','No.':'编号',
+    'On its way':'下载中','Series':'丛书','Stop':'停止','Table':'桌面','Where you are':'当前位置',
+    'Wrapped, on the shelf':'已放在书架上（待装帧）','Its number in the series':'丛书序号',
+    'Keep it like this, as your own shelves':'保留当前分组，作为我的书架',
+    'Hold a book, a folder’s card or a box, and carry it to its place':'长按书籍、文件夹卡片或纸箱，拖动到目标位置',
+    'Hold a card, or the bare wood, and let go to write on it':'长按卡片或空木板，松手即可填写名称',
+    'In the bookcase, tap with two fingers to undo':'在书柜中双指轻点即可撤销',
+    'ADDED':'按添加时间','AUTHOR':'按作者','COLOUR':'按颜色','MARKED':'按标记数','MY ORDER':'我的排序',
+    'PROGRESS':'按进度','RECENT':'按最近阅读','SIZE':'按大小','TITLE':'按标题',
+    'BY PERIOD':'按时期','BY SERIES':'按丛书','BY SUBJECT':'按主题'
   };
   var A = ['aria-label', 'title', 'placeholder'];
   function tr(s) {

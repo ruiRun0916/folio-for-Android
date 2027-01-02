@@ -184,12 +184,13 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release
+        # Reusable workflows inherit the caller's github.event_name (e.g. 'schedule' from upstream-sync.yml),
+        # so gate on inputs.publish_release directly rather than github.event_name == 'workflow_call'.
         if: >
           github.ref == 'refs/heads/main' &&
           (
-            (github.event_name == 'workflow_dispatch' && inputs.publish_release) ||
-            (github.event_name == 'workflow_call' && inputs.publish_release) ||
-            github.event_name == 'push'
+            github.event_name == 'push' ||
+            inputs.publish_release == true
           )
         run: |
           TAG="${{ steps.ver.outputs.tag }}"
